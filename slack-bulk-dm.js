@@ -1,7 +1,7 @@
 import { createSlackClient } from './slack-api.js';
 import { createD1Repo } from './economy.js';
 
-// Admin bulk-DM tool for Southbag Support: DM a selected audience of Slack users
+// Admin bulk-DM tool for Kevin: DM a selected audience of Slack users
 // (e.g. accounts that never linked to web banking). Deliberately dormant:
 //   - the API answers 503 until SLACK_ADMIN_TOKEN is set (wrangler secret);
 //   - previews (dry runs) work with the token alone and never send anything;

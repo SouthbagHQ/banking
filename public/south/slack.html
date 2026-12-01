@@ -83,8 +83,8 @@
         return;
       }
       document.getElementById('slackBot').textContent = status.bot
-        ? 'The Southbag Support bot is live in Slack. Everything you do there with /south-commands moves the same money as this page once you link.'
-        : 'The Southbag Support bot is not running on this deploy. Slack customers are on their own. As usual.';
+        ? 'The Kevin bot is live in Slack. Everything you do there with /south-commands moves the same money as this page once you link.'
+        : 'The Kevin bot is not running on this deploy. Slack customers are on their own. As usual.';
       if (status.linked) {
         statusEl.textContent = 'Linked to Slack user ' + status.slackUserId + (status.slackName ? ' (' + status.slackName + ')' : '') + '.';
         linkedEl.textContent = status.imported

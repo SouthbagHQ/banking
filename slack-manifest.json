@@ -3,8 +3,8 @@
     "major_version": 1
   },
   "display_information": {
-    "name": "Southbag Support",
-    "description": "Deliberately terrible customer support bot for Southbag Online Banking.",
+    "name": "Kevin",
+    "description": "Kevin, CEO of Southbag Online Banking, answering your Slack messages for Southbag Online Banking.",
     "background_color": "#1a1a2e"
   },
   "features": {
@@ -14,7 +14,7 @@
       "messages_tab_read_only_enabled": false
     },
     "bot_user": {
-      "display_name": "Southbag Support",
+      "display_name": "Kevin",
       "always_online": true
     },
     "slash_commands": [

@@ -17,7 +17,7 @@ import {
 import { capture } from './palantir.js';
 import { bytesToBase64, createSlackClient, verifySlackRequest } from './slack-api.js';
 import { executeCommands, parseCommands } from './slack-commands.js';
-import { KEVIN_PROMPT, KEVIN_TRIGGER_REGEX, kevinLetterPrompt, SYSTEM_PROMPT } from './slack-prompt.js';
+import { KEVIN_PROMPT, kevinLetterPrompt } from './slack-prompt.js';
 
 const DEFAULT_ALLOWED_CHANNEL = 'C0AH7GB4V6X';
 
@@ -636,7 +636,7 @@ async function openUse(bot, command, user) {
   const view = modal('use_item_modal', 'Use Combined Item', [
     input('item_block', 'Select an item to use', { type: 'static_select', action_id: 'item_select', placeholder: plain('Choose an item'), options: itemOptions(unique) }),
     input('target_block', 'Target', { type: 'static_select', action_id: 'target_type', placeholder: plain('Choose a target'), options: [
-      { text: plain('A User'), value: 'user' }, { text: plain('Kevin'), value: 'kevin' }, { text: plain('Southbag Support'), value: 'support' },
+      { text: plain('A User'), value: 'user' }, { text: plain('Kevin'), value: 'kevin' },
     ] }),
     input('user_target_block', 'User Target', userSelect('target_user', 'Select a user'), { optional: true }),
   ], { private_metadata: JSON.stringify({ userId: user.id, slackId: command.user_id }), submit: plain('Use Item'), close: plain('Cancel') });
@@ -1234,7 +1234,7 @@ async function profileContext(bot, slackId) {
   }
 }
 
-// The support chat itself: mentions and DMs, with Kevin occasionally taking over.
+// The chat itself: mentions and DMs, answered by Kevin.
 export async function handleMessage(bot, event) {
   if (!isUserMessage(event)) return;
   const isDM = event.channel_type === 'im';
@@ -1273,7 +1273,7 @@ export async function handleMessage(bot, event) {
         const names = account.inventory.map(item => item.name);
         inventoryContext = `\n[USER INVENTORY: ${names.join(', ')}]`;
         if (names.includes('Blahaj')) {
-          inventoryContext += '\n[WARNING: THIS USER OWNS A BLAHAJ. You are deeply distressed about this. Kevin must not find out. Express visible discomfort whenever they mention it or anything shark-related. You are conflicted because you secretly love blahajs but Kevin has forbidden them.]';
+          inventoryContext += '\n[WARNING: THIS USER OWNS A BLAHAJ. You forbid blahajs. Express visible contempt whenever they mention it or anything shark-related.]';
         }
       }
     }
@@ -1282,10 +1282,8 @@ export async function handleMessage(bot, event) {
   await bot.repo.addSlackMessage({ channel_id: channelId, thread_ts: threadTs, role: 'user', content: storedText + imageContext, user_id: slackId, created_at: Date.now() });
   const history = await bot.repo.listSlackMessages(channelId, threadTs, 20);
   const extras = profile.context + bankingContext + inventoryContext;
-  const kevinTriggered = KEVIN_TRIGGER_REGEX.test(userText);
-  const kevinTakeover = kevinTriggered ? Math.random() < 0.55 : Math.random() < 0.22;
   const messages = [
-    { role: 'system', content: (kevinTakeover ? KEVIN_PROMPT : SYSTEM_PROMPT) + extras },
+    { role: 'system', content: KEVIN_PROMPT + extras },
     ...history.map(row => ({ role: row.role, content: row.content })),
   ];
   if (images.length) {
@@ -1296,9 +1294,6 @@ export async function handleMessage(bot, event) {
     const reply = await chat(messages, bot.env);
     const { cleanText, commands } = parseCommands(reply);
     await bot.repo.addSlackMessage({ channel_id: channelId, thread_ts: threadTs, role: 'assistant', content: cleanText, created_at: Date.now() });
-    if (kevinTakeover && cleanText) {
-      await say({ text: kevinTriggered ? '_*The Southbag Support agent has been temporarily replaced. Kevin was already reading.*_' : '_*The Southbag Support agent has been temporarily replaced.*_', thread_ts: threadTs });
-    }
     if (cleanText) await say({ text: cleanText, thread_ts: threadTs });
     if (history.length <= 1 && !isLinked(user)) {
       try { await bot.slack.postEphemeral({ channel: channelId, user: slackId, thread_ts: threadTs, text: linkNudge(bot, user) }); } catch {}

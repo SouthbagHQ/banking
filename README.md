@@ -93,7 +93,7 @@ npx wrangler secret put SLACK_LINK_URL         # optional, where unlinked users 
 
 ### What the bot does
 
-- Mentions in the allowed channel, thread replies where the bot was summoned, and DMs get the Southbag Support AI (with the roast-from-profile, banking and inventory context, Kevin takeovers, `[FEE:…]`/`[HOLD:…]`/`[TICKET:…]` command tags, and image uploads). History is stored per channel/thread in `slack_messages`.
+- Mentions in the allowed channel, thread replies where the bot was summoned, and DMs get Kevin, the AI chat persona (with the roast-from-profile, banking and inventory context, `[FEE:…]`/`[HOLD:…]`/`[TICKET:…]` command tags, and image uploads). History is stored per channel/thread in `slack_messages`.
 - All 30 `/south-*` slash commands run through `handleEconomy` in `economy.js` and render as Block Kit. `/south-heist` and `/south-audit` post in-channel; everything else, including `/south-leaderboard`, is ephemeral. Balance changes DM users who turned on `/south-notifs`.
 - `/south-shop` opens the gift shop modal (buy, buy multiple, gift to someone, tribute to Kevin; window shopping fee on close). `/south-combine` and `/south-use` open modals; recipes in `economy.js` win, otherwise the AI invents the result and the target's reaction.
 - App Home shows the account overview; admins also get the panel (inspect, warn, ban with AI-written Kevin letters, create/draw/cancel lotteries).
@@ -102,7 +102,7 @@ Module map: `slack-bot.js` (HTTP entry, events, commands, modals, home), `slack-
 
 ### Bulk Slack DMs (admin, off by default)
 
-`POST /slack/admin/bulk-dm` sends one DM from the Support bot to a selected audience. It exists so announcements can reach a chosen slice of Slack users (e.g. accounts that never linked) without posting in a channel. It is deliberately hard to fire:
+`POST /slack/admin/bulk-dm` sends one DM from the Kevin bot to a selected audience. It exists so announcements can reach a chosen slice of Slack users (e.g. accounts that never linked) without posting in a channel. It is deliberately hard to fire:
 
 - The endpoint answers `503` until `npx wrangler secret put SLACK_ADMIN_TOKEN` is set; every call needs `Authorization: Bearer <token>`.
 - A call without a `confirm` field is always a dry run: it resolves the audience, excludes bots/deleted accounts and the app's own bot user, and returns the recipient list, the message and a `confirm` token. Nothing is ever sent on this path.
@@ -117,7 +117,7 @@ Note for the link-nudge use case: the onboarding page (`flow=slack-banking`) war
 - D1-backed accounts, transactions, sessions, and chat history
 - Slack-bot-style products: mystery fees, jobs, gambling, shop, heists, loans
 - Sign in with Slack account linking that overwrites the web account from the Slack-bot dump
-- The Southbag Support Slack bot (AI support chat, 30 slash commands, shop/lottery modals, admin panel) served from the same Worker
+- The Kevin Slack bot (AI support chat, 30 slash commands, shop/lottery modals, admin panel) served from the same Worker
 - GET parameters for 'sensitive data'
 - Render-blocking scripts
 - Super genuine "hacked" warnings
