@@ -17,7 +17,7 @@ import {
 import { capture } from './palantir.js';
 import { bytesToBase64, createSlackClient, verifySlackRequest } from './slack-api.js';
 import { executeCommands, parseCommands } from './slack-commands.js';
-import { KEVIN_PROMPT, KEVIN_TRIGGER_REGEX, kevinLetterPrompt, SYSTEM_PROMPT } from './slack-prompt.js';
+import { kevinLetterPrompt, SYSTEM_PROMPT } from './slack-prompt.js';
 
 const DEFAULT_ALLOWED_CHANNEL = 'C0AH7GB4V6X';
 
@@ -1234,7 +1234,7 @@ async function profileContext(bot, slackId) {
   }
 }
 
-// The support chat itself: mentions and DMs, with Kevin occasionally taking over.
+// The support chat itself: mentions and DMs. Southbag Support always answers.
 export async function handleMessage(bot, event) {
   if (!isUserMessage(event)) return;
   const isDM = event.channel_type === 'im';
@@ -1282,10 +1282,8 @@ export async function handleMessage(bot, event) {
   await bot.repo.addSlackMessage({ channel_id: channelId, thread_ts: threadTs, role: 'user', content: storedText + imageContext, user_id: slackId, created_at: Date.now() });
   const history = await bot.repo.listSlackMessages(channelId, threadTs, 20);
   const extras = profile.context + bankingContext + inventoryContext;
-  const kevinTriggered = KEVIN_TRIGGER_REGEX.test(userText);
-  const kevinTakeover = kevinTriggered ? Math.random() < 0.55 : Math.random() < 0.22;
   const messages = [
-    { role: 'system', content: (kevinTakeover ? KEVIN_PROMPT : SYSTEM_PROMPT) + extras },
+    { role: 'system', content: SYSTEM_PROMPT + extras },
     ...history.map(row => ({ role: row.role, content: row.content })),
   ];
   if (images.length) {
@@ -1296,9 +1294,6 @@ export async function handleMessage(bot, event) {
     const reply = await chat(messages, bot.env);
     const { cleanText, commands } = parseCommands(reply);
     await bot.repo.addSlackMessage({ channel_id: channelId, thread_ts: threadTs, role: 'assistant', content: cleanText, created_at: Date.now() });
-    if (kevinTakeover && cleanText) {
-      await say({ text: kevinTriggered ? '_*The Southbag Support agent has been temporarily replaced. Kevin was already reading.*_' : '_*The Southbag Support agent has been temporarily replaced.*_', thread_ts: threadTs });
-    }
     if (cleanText) await say({ text: cleanText, thread_ts: threadTs });
     if (history.length <= 1 && !isLinked(user)) {
       try { await bot.slack.postEphemeral({ channel: channelId, user: slackId, thread_ts: threadTs, text: linkNudge(bot, user) }); } catch {}
