@@ -70,3 +70,27 @@ export function freezeFeeException({ product, amount, idempotencyKey, feeToken }
   if (!IDENTITY_FEE_AMOUNTS.includes(amount)) return false;
   return typeof idempotencyKey === 'string' && idempotencyKey.startsWith('identity|');
 }
+
+/** For first opens only. Never assume a missing, invalid or unavailable creation date is eligible. */
+export async function openingPolicy(env, userId, { trustedProfile, permitFrozen = false } = {}) {
+  const policy = await env.DB.prepare('SELECT launch_utc FROM onboarding_fee_policy WHERE id = 1').bind().first();
+  const raw = policy?.launch_utc;
+  if (!raw) return { onboardingFee: false };
+  const launch = Date.parse(raw);
+  if (!Number.isFinite(launch)) throw new Error('Invalid onboarding fee launch date');
+  let profile = trustedProfile;
+  if (!profile) {
+    if (!env.IDENTITY_INTERNAL_SECRET) throw new Error(STATUS_UNKNOWN_TEXT);
+    const origin = env.IDENTITY_ORIGIN || IDENTITY_ORIGIN;
+    try {
+      const response = await fetch(`${origin}/api/internal/banking-opening?userId=${encodeURIComponent(userId)}`, {
+        headers: { authorization: `Bearer ${env.IDENTITY_INTERNAL_SECRET}` },
+      });
+      if (!response.ok) throw new Error('opening eligibility unavailable');
+      profile = await response.json();
+    } catch { throw new Error(STATUS_UNKNOWN_TEXT); }
+  }
+  if (!Number.isSafeInteger(profile?.createdAt) || typeof profile?.frozen !== 'boolean') throw new Error(STATUS_UNKNOWN_TEXT);
+  if (profile.frozen && !permitFrozen) throw new Error(FROZEN_TEXT);
+  return { onboardingFee: profile.createdAt >= launch, frozen: profile.frozen };
+}
