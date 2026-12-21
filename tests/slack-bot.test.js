@@ -283,6 +283,36 @@ test('events are deduplicated and mentions in threads trigger replies', async ()
   }
 });
 
+test('a Kevin mention and a support DM both use Support without a replacement notice', async () => {
+  const { bot, slack } = makeBot({ HCAI: 'key' });
+  const originalFetch = globalThis.fetch;
+  const originalRandom = Math.random;
+  const prompts = [];
+  globalThis.fetch = async (_url, options) => {
+    prompts.push(JSON.parse(options.body).messages[0].content);
+    return Response.json({ choices: [{ message: { content: 'Read the manual.' } }] });
+  };
+  try {
+    Math.random = () => 0; // Both branches of the former random switch would take over.
+    await handleEvent(bot, { type: 'event_callback', event_id: 'takeover-mention', event: {
+      type: 'app_mention', channel: 'CLOBBY', user: 'U1', ts: '11.1', text: '<@UBOT> Kevin, manager',
+    } });
+    await handleEvent(bot, { type: 'event_callback', event_id: 'takeover-dm', event: {
+      type: 'message', channel: 'DTEST', channel_type: 'im', user: 'U1', ts: '12.1', text: 'hello',
+    } });
+    assert.equal(prompts.length, 2);
+    for (const prompt of prompts) {
+      assert.match(prompt, /customer support assistant for Southbag Online Banking/);
+      assert.match(prompt, /every \[FEE\] command is a real charge/);
+      assert.doesNotMatch(prompt, /intercepted this support conversation/);
+    }
+    assert.deepEqual(slack.find('chat.postMessage').map(call => call.payload.text), ['Read the manual.', 'Read the manual.']);
+  } finally {
+    globalThis.fetch = originalFetch;
+    Math.random = originalRandom;
+  }
+});
+
 test('web economy still works for linked users', async () => {
   const repo = createMemoryRepo();
   repo.seedUser({ id: 'oidc-1', email: 'a@southbag.cc', name: 'Web Person', slack_user_id: 'U5' });
