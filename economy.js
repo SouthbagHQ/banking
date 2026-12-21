@@ -1,3 +1,4 @@
+import { createBankAccount } from './account-opening.js';
 import { overwriteStatements } from './slack-link.js';
 
 export const money = cents => '$' + (Number(cents || 0) / 100).toFixed(2);
@@ -214,17 +215,14 @@ export async function applyDailyAccountFees(repo) {
 }
 
 /** Opens an account for a first-time Billing customer. Returns true when one was opened. */
-export async function ensureBillingCustomer(db, { userId, email = null, name = null }, at = now()) {
+export async function ensureBillingCustomer(db, { userId, email = null, name = null }, at = now(), getOpeningPolicy = async () => ({ onboardingFee: false })) {
   const existing = await db.prepare('SELECT 1 AS present FROM accounts WHERE user_id = ?').bind(userId).first();
   if (existing) return false;
-  await db.batch([
-    db.prepare(`INSERT OR IGNORE INTO users (id, email, name, picture, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)`)
+  const policy = await getOpeningPolicy(userId);
+  return createBankAccount(db, { ...policy, userId, at, accountNumber: accountNumber(),
+    profileStatement: db.prepare(`INSERT OR IGNORE INTO users (id, email, name, picture, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)`)
       .bind(userId, email, name, at, at),
-    db.prepare(`INSERT OR IGNORE INTO accounts
-      (user_id, balance, updated_at, account_number, status, inventory) VALUES (?, 1000000, ?, ?, 'active', '[]')`)
-      .bind(userId, at, accountNumber()),
-  ]);
-  return true;
+  });
 }
 
 /**
@@ -234,13 +232,13 @@ export async function ensureBillingCustomer(db, { userId, email = null, name = n
  * lost response, a crashed caller, a double click - a no-op returning the original result
  * instead of debiting twice.
  */
-export async function billingCharge(db, { userId, email = null, name = null, amount, product, description, idempotencyKey = null }, at = now()) {
+export async function billingCharge(db, { userId, email = null, name = null, amount, product, description, idempotencyKey = null }, at = now(), getOpeningPolicy) {
   if (!userId || typeof userId !== 'string') throw new Error('userId is required');
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000) throw new Error('Invalid amount');
   if (idempotencyKey !== null && (typeof idempotencyKey !== 'string' || idempotencyKey.length < 8 || idempotencyKey.length > 200))
     throw new Error('Invalid idempotencyKey');
   const text = `${String(product || 'Southbag').slice(0, 60)}: ${String(description || 'Charge').slice(0, 120)}`;
-  const opened = await ensureBillingCustomer(db, { userId, email, name }, at);
+  const opened = await ensureBillingCustomer(db, { userId, email, name }, at, getOpeningPolicy);
   try {
     await db.batch([
       db.prepare('INSERT INTO transactions (user_id, amount, kind, description, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?)')

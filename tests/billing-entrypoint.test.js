@@ -174,3 +174,40 @@ test('entrypoint charge: an Identity-vouched MCP fee never calls Identity back f
     assert.equal(callbacks, 1);
   } finally { restore(); }
 });
+
+test('ordinary first-use RPC charges onboarding only for a new Identity', async () => {
+  const {db, env, billing, restore} = setup('opening-unused', { frozen:false });
+  const launch = '2026-12-18T13:00:00.000Z';
+  db.prepare('INSERT INTO onboarding_fee_policy VALUES (1, ?)').run(launch);
+  const cutoff = Date.parse(launch);
+  globalThis.fetch = async url => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/freeze')) return Response.json({frozen:false});
+    assert.equal(u.pathname, '/api/internal/banking-opening');
+    return Response.json({createdAt:u.searchParams.get('userId')==='opening-eligible'?cutoff:cutoff-1,frozen:false});
+  };
+  try {
+    const bill = userId => billing.charge({userId, amount:50, product:'Demo', description:'test', idempotencyKey:`demo-charge|${userId}`});
+    assert.equal((await bill('opening-eligible')).balance,-150);
+    assert.equal((await bill('opening-eligible')).balance,-150);
+    assert.equal((await bill('opening-grandfathered')).balance,999950);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM transactions WHERE description='Southbag account onboarding fee'").get().n,1);
+  } finally { restore(); }
+});
+
+test('Identity-vouched unfreeze fee does not call back, and onboarding waits until active', async () => {
+  const {db,env,billing,restore} = setup('opening-unused-frozen', {frozen:true,identityUnreachable:true});
+  const launch = '2026-12-18T13:00:00.000Z';
+  db.prepare('INSERT INTO onboarding_fee_policy VALUES (1, ?)').run(launch);
+  env.ACCOUNT_STATUS_SECRET='example-mirror-token';
+  const subject='opening-frozen-new';
+  const input={...feeInput(subject),openingProfile:{createdAt:Date.parse(launch),frozen:true}};
+  try {
+    assert.equal((await billing.charge(input)).balance,-4995);
+    assert.equal(db.prepare('SELECT status FROM accounts WHERE user_id=?').get(subject).status,'frozen');
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM transactions WHERE description='Southbag account onboarding fee'").get().n,0);
+    for(let i=0;i<2;i++) await billing.setStatus({userId:subject,status:'active',token:env.ACCOUNT_STATUS_SECRET});
+    assert.equal(db.prepare('SELECT balance FROM accounts WHERE user_id=?').get(subject).balance,-5095);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM transactions WHERE description='Southbag account onboarding fee'").get().n,1);
+  } finally { restore(); }
+});

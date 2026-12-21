@@ -15,7 +15,7 @@
 // it is never silently re-run (the action may have committed), it reconciles instead.
 
 import { billingCharge, createD1Repo, handleEconomy, money } from './economy.js';
-import { centralStatus, identityHooks, FROZEN_TEXT, STATUS_UNKNOWN_TEXT, IDENTITY_ORIGIN } from './identity.js';
+import { centralStatus, openingPolicy, identityHooks, FROZEN_TEXT, STATUS_UNKNOWN_TEXT, IDENTITY_ORIGIN } from './identity.js';
 
 // Ingo's ruling in the dev Slack thread (2026-11-03): "fee for everything", then "$1" per MCP
 // request. One clearly-marked constant so a pricing change is a one-line PR.
@@ -212,7 +212,7 @@ async function handleToolsCall(request, env, message) {
     product: 'Southbag Banking',
     description: MCP_REQUEST_FEE_DESCRIPTION,
     idempotencyKey: feeKey(auth.user.id, key),
-  });
+  }, Date.now(), id => openingPolicy(env, id));
 
   let result;
   try {

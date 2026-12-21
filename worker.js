@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { applyDailyAccountFee, applyDailyAccountFees, billingCharge, createD1Repo, flushFreezeReports, handleEconomy } from './economy.js';
-import { centralStatus, freezeFeeException, FROZEN_TEXT, STATUS_UNKNOWN_TEXT } from './identity.js';
+import { applyDailyAccountFee, applyDailyAccountFees, billingCharge, ensureBillingCustomer, createD1Repo, flushFreezeReports, handleEconomy } from './economy.js';
+import { centralStatus, openingPolicy, freezeFeeException, FROZEN_TEXT, STATUS_UNKNOWN_TEXT } from './identity.js';
+import { createBankAccount, settleOpeningFee } from './account-opening.js';
 import { identityHooks } from './identity.js';
 import {
   decodeJwtPayload,
@@ -207,18 +208,14 @@ const accountNumber = () => [
 
 // Upserts the Identity profile and opens a banking account for it if there is none yet.
 async function openAccount(env, user, now = Date.now()) {
-  const number = accountNumber();
   const existing = await env.DB.prepare('SELECT 1 AS present FROM accounts WHERE user_id = ?').bind(user.sub).first();
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO users (id, email, name, picture, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
-      email = excluded.email, name = excluded.name, picture = excluded.picture, updated_at = excluded.updated_at`)
-      .bind(user.sub, user.email || null, user.name || null, user.picture || null, now, now),
-    env.DB.prepare(`INSERT OR IGNORE INTO accounts
-      (user_id, balance, updated_at, account_number, status, inventory) VALUES (?, 1000000, ?, ?, 'active', '[]')`)
-      .bind(user.sub, now, number),
-  ]);
-  return { created: !existing };
+  const profileStatement = env.DB.prepare(`INSERT INTO users (id, email, name, picture, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
+    email = excluded.email, name = excluded.name, picture = excluded.picture, updated_at = excluded.updated_at`)
+    .bind(user.sub, user.email || null, user.name || null, user.picture || null, now, now);
+  if (existing) { await profileStatement.run(); return { created: false }; }
+  const policy = await openingPolicy(env, user.sub);
+  return { created: await createBankAccount(env.DB, { ...policy, userId: user.sub, profileStatement, accountNumber: accountNumber(), at: now }) };
 }
 
 // The website sends the banking session cookie. Southbag Mobile has no cookie: it sends the
@@ -526,19 +523,6 @@ const app = {
 //     Southbag Social's payments between people: the same transfer (and fee pile) as /south-transfer.
 //     from / to are { userId, email, name }; amount is in cents.
 //   account({ userId }) -> { balance, account_number, status, transactions } | null
-async function ensureCustomer(env, { userId, email = null, name = null }, now = Date.now()) {
-  const existing = await env.DB.prepare('SELECT 1 AS present FROM accounts WHERE user_id = ?').bind(userId).first();
-  if (existing) return false;
-  await env.DB.batch([
-    env.DB.prepare(`INSERT OR IGNORE INTO users (id, email, name, picture, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)`)
-      .bind(userId, email, name, now, now),
-    env.DB.prepare(`INSERT OR IGNORE INTO accounts
-      (user_id, balance, updated_at, account_number, status, inventory) VALUES (?, 1000000, ?, ?, 'active', '[]')`)
-      .bind(userId, now, accountNumber()),
-  ]);
-  return true;
-}
-
 const validCustomer = who => who && typeof who.userId === 'string' && who.userId;
 
 export class Billing extends WorkerEntrypoint {
@@ -570,7 +554,11 @@ export class Billing extends WorkerEntrypoint {
       if (central !== 'off' && central.frozen) throw new Error(FROZEN_TEXT);
     }
     const waitUntil = promise => this.ctx.waitUntil(promise);
-    const result = await billingCharge(this.env.DB, input);
+    const result = await billingCharge(this.env.DB, input, Date.now(), id => openingPolicy(this.env, id, {
+      // Do not call Identity back in its own RPC. The dedicated Identity credential is required.
+      trustedProfile: identityVouched ? (input.openingProfile ?? {}) : undefined,
+      permitFrozen: freezeFeeException(input, this.env),
+    }));
     if (result.opened) capture('banking_account_opened', userId, { via: 'billing', product: product || null }, { waitUntil });
     capture('banking_billing_charged', userId, { product: product || null, amount, balance: result.balance, duplicate: result.duplicate ?? false }, { waitUntil });
     return result;
@@ -586,7 +574,7 @@ export class Billing extends WorkerEntrypoint {
       const central = await centralStatus(env, who.userId);
       if (central === 'unknown') return { ok: false, error: 'unavailable', text: STATUS_UNKNOWN_TEXT };
       if (central !== 'off' && central.frozen) return { ok: false, error: 'frozen', text: FROZEN_TEXT };
-      if (await ensureCustomer(env, who)) capture('banking_account_opened', who.userId, { via: 'transfer' }, { waitUntil });
+      if (await ensureBillingCustomer(env.DB, who, Date.now(), id => openingPolicy(env, id))) capture('banking_account_opened', who.userId, { via: 'transfer' }, { waitUntil });
     }
     const result = await handleEconomy(createD1Repo(env.DB, identityHooks(env)),
       { id: from.userId, email: from.email ?? null, name: from.name ?? null },
@@ -602,6 +590,7 @@ export class Billing extends WorkerEntrypoint {
   async setStatus({ userId, status, token }) {
     if (!validCustomer({ userId })) throw new Error('userId is required');
     if (!this.env.ACCOUNT_STATUS_SECRET || token !== this.env.ACCOUNT_STATUS_SECRET) throw new Error('forbidden');
+    if (status === 'active' && await settleOpeningFee(this.env.DB, userId, Date.now())) return { found: true, previous: 'frozen', status };
     return createD1Repo(this.env.DB).setAccountStatus(userId, status);
   }
 
