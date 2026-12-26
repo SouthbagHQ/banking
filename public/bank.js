@@ -6,7 +6,7 @@ function askTransactionPin() {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-label', 'Confirm banking action');
-    dialog.innerHTML = '<form method="dialog"><h2>Southbag PIN</h2><p>Enter your one-digit PIN to authorize this action.</p><label>PIN <input type="password" name="pin" inputmode="numeric" pattern="[0-9]" maxlength="1" autocomplete="off" required autofocus></label><p><button value="cancel" formnovalidate>Cancel</button> <button value="confirm">Confirm</button></p></form>';
+    dialog.innerHTML = '<form method="dialog"><h2>Southbag PIN</h2><p>Enter your one-digit PIN to authorize this action.</p><label>PIN <input type="password" name="pin" inputmode="numeric" pattern="[0-9]" maxlength="1" autocomplete="off" required autofocus></label><p><button value="confirm">Confirm</button> <button value="cancel" formnovalidate>Cancel</button></p></form>';
     document.body.append(dialog);
     dialog.addEventListener('close', () => {
       const field = dialog.querySelector('input');
