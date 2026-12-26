@@ -2,9 +2,11 @@ const southMoney = cents => '$' + (Number(cents || 0) / 100).toFixed(2);
 const southTrack = (event, properties) => { try { window.palantir?.capture(event, properties); } catch {} };
 
 async function southRequest(body) {
+  const pin = body ? await askTransactionPin() : null;
+  if (body && pin === null) throw new Error('Banking action cancelled.');
   const response = await fetch('/api/economy', {
     method: body ? 'POST' : 'GET',
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: body ? { 'content-type': 'application/json', 'x-southbag-pin': pin } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   if (response.status === 401) {
@@ -12,6 +14,10 @@ async function southRequest(body) {
     return location.href = '/auth/login';
   }
   const data = await response.json();
+  if (!body && data.code === 'PIN_REQUIRED') {
+    location.href = '/auth/pin?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Southbag PIN required.');
+  }
   if (!response.ok) {
     southTrack('banking_api_error', { path: '/api/economy', status: response.status, error: data.error || null });
     throw new Error(data.error || data.text || 'Southbag broke');

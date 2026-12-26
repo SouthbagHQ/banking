@@ -2,6 +2,23 @@ let account;
 const money = cents => '$' + (cents / 100).toFixed(2);
 const bankTrack = (event, properties) => { try { window.palantir?.capture(event, properties); } catch {} };
 
+function askTransactionPin() {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label', 'Confirm banking action');
+    dialog.innerHTML = '<form method="dialog"><h2>Southbag PIN</h2><p>Enter your one-digit PIN to authorize this action.</p><label>PIN <input type="password" name="pin" inputmode="numeric" pattern="[0-9]" maxlength="1" autocomplete="off" required autofocus></label><p><button value="cancel" formnovalidate>Cancel</button> <button value="confirm">Confirm</button></p></form>';
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => {
+      const field = dialog.querySelector('input');
+      const pin = dialog.returnValue === 'confirm' && /^[0-9]$/.test(field.value) ? field.value : null;
+      field.value = '';
+      dialog.remove();
+      resolve(pin);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 async function request(path, options) {
   const response = await fetch(path, options);
   if (response.status === 401) {
@@ -9,6 +26,10 @@ async function request(path, options) {
     return location.href = '/auth/login';
   }
   const data = await response.json();
+  if (data.code === 'PIN_REQUIRED' && !options?.method) {
+    location.href = '/auth/pin?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('Southbag PIN required.');
+  }
   if (!response.ok) {
     bankTrack('banking_api_error', { path, status: response.status, error: data.error || null });
     throw new Error(data.error || 'Southbag broke');
@@ -33,10 +54,12 @@ async function loadAccount() {
 }
 
 async function transact(amount, kind, description) {
+  const pin = await askTransactionPin();
+  if (pin === null) throw new Error('Transaction cancelled.');
   bankTrack('banking_transaction_submitted', { amount, kind, description });
   const data = await request('/api/account', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'x-southbag-pin': pin },
     body: JSON.stringify({ amount, kind, description }),
   });
   await loadAccount();
