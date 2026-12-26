@@ -1,5 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  "vars": { "SOUTHBAG_PIN_REQUIRED": "true" },
   "name": "southbag-online-banking",
   "account_id": "1044a3131c99356eba069325d3be3788",
   "main": "worker.js",

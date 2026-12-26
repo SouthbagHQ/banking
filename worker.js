@@ -17,6 +17,7 @@ import { handleMcp } from './mcp.js';
 import { handleBulkDmRequest } from './slack-bulk-dm.js';
 import { aiConfigured, chat } from './ai.js';
 import { capture, tracker } from './palantir.js';
+import { hasWebUnlock, identityPin, isPin, pinCookie, signWebUnlock } from './web-pin.js';
 
 const slackBotPaths = new Set(['/slack/events', '/slack/commands', '/slack/interactive']);
 
@@ -31,6 +32,53 @@ const sessionCookie = 'southbag_session';
 const stateCookie = 'southbag_oauth_state';
 const returnToCookie = 'southbag_oauth_return';
 const slackStateCookie = 'southbag_slack_state';
+const pinPath = '/auth/pin';
+const isBankingPage = path => ['/real', '/real.html', '/secureportal.html'].includes(path)
+  || (path.startsWith('/south/') && path !== '/south/slack.html');
+const pinDestination = value => {
+  if (!safeReturnTo(value)) return dashboardPath;
+  const parsed = new URL(value, 'https://banking.invalid');
+  return parsed.origin === 'https://banking.invalid' && isBankingPage(parsed.pathname) ? parsed.pathname + parsed.search : dashboardPath;
+};
+const noStore = { 'cache-control': 'private, no-store' };
+const pinResponses = {
+  required: [403, 'Enter your Southbag PIN to continue.'],
+  invalid: [403, 'That Southbag PIN did not match.'],
+  locked: [429, 'Too many PIN attempts. Try again in 10 minutes.'],
+  setup: [403, 'Set your Southbag PIN in Identity first.'],
+  frozen: [423, FROZEN_TEXT],
+  unavailable: [503, 'Southbag Identity could not check your PIN. Try again shortly.'],
+};
+const pinError = result => {
+  const [status, error] = pinResponses[result] || pinResponses.unavailable;
+  return json({ error, code: 'PIN_' + result.toUpperCase() }, status, noStore);
+};
+
+async function unlockBanking(request, env, user, url) {
+  if (!user || user.bearer) return redirect(url.origin + '/auth/login');
+  const next = pinDestination(url.searchParams.get('next'));
+  const formPath = pinPath + '?next=' + encodeURIComponent(next);
+  const central = await centralStatus(env, user.id);
+  if (central === 'unknown' || central === 'off') return pinError('unavailable');
+  if (central.frozen) return pinError('frozen');
+  let status = 'required';
+  if (request.method === 'POST') {
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'Invalid origin' }, 403);
+    const pin = (await request.formData().catch(() => null))?.get('pin');
+    status = isPin(pin) ? await identityPin(env, user.id, pin) : 'invalid';
+    if (status === 'verified') return redirect(url.origin + next, cookie(pinCookie, await signWebUnlock(env, user), Math.max(0, Math.floor((user.expires_at - Date.now()) / 1000))));
+  } else if (request.method === 'GET') {
+    if (await hasWebUnlock(env, user, getCookie(request, pinCookie))) return redirect(url.origin + next);
+    status = await identityPin(env, user.id);
+  } else return json({ error: 'Method not allowed' }, 405);
+  const reauth = '/auth/login?next=' + encodeURIComponent(next);
+  const setup = status === 'setup';
+  const message = pinResponses[status]?.[1] || pinResponses.unavailable[1];
+  const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Southbag PIN</title><body><main><h1>Southbag PIN</h1><p>${message}</p>${setup ? `<a href="${reauth}">Set PIN in Identity</a>` : `<form method="post" action="${formPath}"><label>One-digit PIN <input type="password" name="pin" inputmode="numeric" pattern="[0-9]" maxlength="1" autocomplete="off" required></label> <button>Unlock Online Banking</button></form>`}</main></body></html>`;
+  return new Response(body, { status: request.method === 'POST' ? (pinResponses[status]?.[0] || 503) : 200,
+    headers: { ...noStore, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" } });
+}
+
 const slackLinkPath = '/auth/slack/link';
 const dashboardPath = '/real.html';
 
@@ -451,10 +499,12 @@ const app = {
         const current = token ? await loadSession(env, await hash(token)) : null;
         if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(token)).run();
         tracker(request, ctx, current).capture('banking_logout', { had_session: Boolean(current) });
-        return redirect(url.origin + '/', cookie(sessionCookie, '', 0));
+        return redirect(url.origin + '/', cookie(sessionCookie, '', 0), cookie(pinCookie, '', 0));
       }
 
       const user = await session(request, env);
+      const requirePin = env.SOUTHBAG_PIN_REQUIRED === 'true';
+      if (requirePin && url.pathname === pinPath) return await unlockBanking(request, env, user, url);
       // Entry points for southbag.cc/onboarding: sign in through Identity if there is no banking
       // session yet (automatic — the onboarding form already left an Identity cookie on .southbag.cc,
       // and the callback opens the account), then land on the dashboard. The slack-banking flow
@@ -470,6 +520,7 @@ const app = {
         return await slackLinkStart(request, env, user, ctx);
       }
       if (url.pathname === '/api/session') {
+        if (requirePin && user && !user.bearer && !await hasWebUnlock(env, user, getCookie(request, pinCookie))) return pinError('required');
         return json(user
           ? { authenticated: true, user: { id: user.id, email: user.email, name: user.name, picture: user.picture }, slack: slackSummary(env, user) }
           : { authenticated: false, slack: { configured: slackConfigured(env), bot: slackBotConfigured(env), linked: false } });
@@ -483,6 +534,9 @@ const app = {
       if (protectedPage && !user) {
         tracker(request, ctx).capture('banking_login_required', { path: url.pathname });
         return redirect(url.origin + '/?login=required');
+      }
+      if (requirePin && isBankingPage(url.pathname) && (!user || user.bearer || !await hasWebUnlock(env, user, getCookie(request, pinCookie)))) {
+        return redirect(url.origin + pinPath + '?next=' + encodeURIComponent(url.pathname + url.search));
       }
       if (url.pathname === '/secureportal.html') return redirect(url.origin + dashboardPath);
       if (url.pathname.startsWith('/api/')) {
@@ -500,6 +554,15 @@ const app = {
           // Fail CLOSED: while the status is unknown there are no private reads either.
           if (central === 'unknown') return json({ error: STATUS_UNKNOWN_TEXT }, 503);
           if (central !== 'off' && central.frozen) return json({ error: FROZEN_TEXT }, 423);
+        }
+        if (requirePin && !user.bearer) {
+          if (!await hasWebUnlock(env, user, getCookie(request, pinCookie))) return pinError('required');
+          if (request.method === 'POST' && ['/api/account', '/api/economy'].includes(url.pathname)) {
+            const pin = request.headers.get('x-southbag-pin');
+            if (!isPin(pin)) return pinError('required');
+            const result = await identityPin(env, user.id, pin);
+            if (result !== 'verified') return pinError(result);
+          }
         }
         if (url.pathname === '/api/account') return await accountApi(request, env, user, ctx);
         if (url.pathname === '/api/chat') return await chatApi(request, env, user, ctx);
